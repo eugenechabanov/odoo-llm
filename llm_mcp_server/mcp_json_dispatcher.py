@@ -67,8 +67,8 @@ class MCPMethodNotFoundError(MCPError):
 class MCPInvalidParamsError(MCPError):
     """Invalid parameters errors"""
 
-    def __init__(self, message: str = "Invalid parameters"):
-        super().__init__(message, INVALID_PARAMS)
+    def __init__(self, message: str = "Invalid parameters", http_status: int = 200):
+        super().__init__(message, INVALID_PARAMS, http_status)
 
 
 class MCPJsonRPCDispatcher(JsonRPCDispatcher):
@@ -87,6 +87,20 @@ class MCPJsonRPCDispatcher(JsonRPCDispatcher):
         try:
             jsonrequest = self.request.get_json_data()
             method = jsonrequest.get("method")
+            # Errors raised below are answered before the parent dispatcher
+            # reads the request, so remember the id for the error response.
+            self.request_id = jsonrequest.get("id")
+
+            # Reject shapes the endpoint cannot serve with a plain HTTP 400.
+            # Left alone they crash further down and the caller is handed a
+            # Python traceback with an HTTP 200.
+            if not isinstance(method, str) or not method:
+                raise MCPProtocolError("Missing or invalid method")
+            if not isinstance(jsonrequest.get("params", {}), dict):
+                raise MCPInvalidParamsError(
+                    "params must be an object", http_status=400
+                )
+
             session_id = request.httprequest.headers.get(MCP_SESSION_ID_HEADER.lower())
 
             # 2. MCP validations BEFORE endpoint execution
@@ -111,15 +125,24 @@ class MCPJsonRPCDispatcher(JsonRPCDispatcher):
         """
         Custom error handler that preserves MCP error codes and HTTP status codes
         """
-        # Log all errors for debugging
-        _logger.error(
-            f"MCP Dispatcher handling error: {exc.__class__.__name__}: {exc}",
-            exc_info=True,
-        )
+        # Protocol and authentication errors are the caller's mistake: one
+        # warning line is enough. Anything else is ours: log it in full.
+        if isinstance(exc, (MCPError, werkzeug.exceptions.HTTPException)):
+            _logger.warning(
+                "MCP request refused: %s: %s", exc.__class__.__name__, exc
+            )
+        else:
+            _logger.error(
+                "MCP Dispatcher handling error: %s: %s",
+                exc.__class__.__name__,
+                exc,
+                exc_info=True,
+            )
 
-        # Handle MCP errors with custom HTTP status codes
-        if isinstance(exc, MCPError) and exc.http_status != 200:
-            # Build JSON-RPC error response with custom HTTP status
+        # MCP errors always get a plain JSON-RPC error with their own HTTP
+        # status. The parent handler would wrap them as "Odoo Server Error"
+        # and attach the full traceback.
+        if isinstance(exc, MCPError):
             response_data = {
                 "jsonrpc": "2.0",
                 "id": self.request_id,
@@ -150,7 +173,20 @@ class MCPJsonRPCDispatcher(JsonRPCDispatcher):
                 status=exc.code,  # Use the actual HTTP status
             )
 
-        # For everything else, let parent handle it
+        # An unexpected failure before the caller proved who they are must
+        # not hand them a traceback (server paths, module names, line
+        # numbers). It is logged in full above.
+        if not getattr(request, "mcp_authenticated", False):
+            return request.make_json_response(
+                {
+                    "jsonrpc": "2.0",
+                    "id": self.request_id,
+                    "error": {"code": INTERNAL_ERROR, "message": "Internal error"},
+                },
+                status=500,
+            )
+
+        # Authenticated callers keep Odoo's detailed error
         return super().handle_error(exc)
 
     def pre_dispatch(self, rule, args):
