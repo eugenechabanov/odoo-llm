@@ -34,13 +34,20 @@ class MCPInitializeResponse(BaseModel):
     session_id: Optional[str] = None
 
 
+def authenticate_bearer():
+    """Authenticate the caller by API key, or raise HTTP 401"""
+    # Clean up the public uid and use built-in _auth_method_bearer
+    request.update_env(user=False)
+    request.env["ir.http"]._auth_method_bearer()
+    # Read by the dispatcher to decide how much detail an error may carry
+    request.mcp_authenticated = True
+
+
 def requires_bearer_auth(handler_func):
     """Decorator that applies MCP-compatible bearer authentication"""
 
     def wrapper(self, *args, **kwargs):
-        # Clean up the public uid and use built-in _auth_method_bearer
-        request.update_env(user=False)
-        request.env["ir.http"]._auth_method_bearer()
+        authenticate_bearer()
 
         # Authentication succeeded - proceed with handler
         return handler_func(self, *args, **kwargs)
@@ -69,6 +76,9 @@ class MCPController(http.Controller):
 
         # Check if method handler exists
         if not self._is_callable(method):
+            # Only authenticated callers are told a method does not exist.
+            # Anonymous probing gets the same 401 as any protected method.
+            authenticate_bearer()
             raise MCPMethodNotFoundError(method)
 
         # Dispatch to appropriate handler

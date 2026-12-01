@@ -1,3 +1,11 @@
+18.0.1.3.3 (2026-12-01)
+~~~~~~~~~~~~~~~~~~~~~~~
+
+* [FIX] Error responses no longer carry a Python traceback: unknown methods, a missing method and non-object ``params`` used to come back as HTTP 200 "Odoo Server Error" with the full stack
+* [FIX] Unknown methods require authentication first (HTTP 401 for anonymous callers); authenticated callers get JSON-RPC ``-32601``
+* [FIX] Missing method or non-object ``params`` is answered with HTTP 400
+* [IMP] Refused requests are logged as one warning line instead of an error with traceback
+
 18.0.1.3.1 (2026-01-07)
 ~~~~~~~~~~~~~~~~~~~~~~~
 
