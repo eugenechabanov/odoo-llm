@@ -26,6 +26,14 @@ MCP_PROTOCOL_VERSION_HEADER = "Mcp-Protocol-Version"
 class MCPError(Exception):
     """Enhanced MCP exception with both JSON-RPC and HTTP status codes"""
 
+    # Odoo logs every unhandled request exception at ERROR with a traceback
+    # before it calls the dispatcher's handle_error, unless the exception
+    # carries its own level. MCP errors are answers to the caller, and
+    # handle_error below logs them once at the level they deserve, so the
+    # generic line is kept at INFO. Without this each refused call was
+    # reported twice to error monitoring.
+    loglevel = logging.INFO
+
     def __init__(
         self, message: str, code: int = INTERNAL_ERROR, http_status: int = 200
     ):
@@ -40,6 +48,13 @@ class MCPSessionError(MCPError):
 
     def __init__(self, message: str = "Session error", http_status: int = 404):
         super().__init__(message, INVALID_REQUEST, http_status)
+
+
+class MCPMissingSessionError(MCPSessionError):
+    """A call that needs a session arrived without a session id (HTTP 400)."""
+
+    def __init__(self):
+        super().__init__("Missing mcp-session-id header", http_status=400)
 
 
 class MCPProtocolError(MCPError):
@@ -127,7 +142,15 @@ class MCPJsonRPCDispatcher(JsonRPCDispatcher):
         """
         # Protocol and authentication errors are the caller's mistake: one
         # warning line is enough. Anything else is ours: log it in full.
-        if isinstance(exc, (MCPError, werkzeug.exceptions.HTTPException)):
+        if isinstance(exc, MCPMissingSessionError):
+            # A call without a session id. Claude clients open every
+            # connection with one (method server/discover), are told 400,
+            # and then initialize properly. Part of the normal handshake,
+            # so not worth a warning.
+            _logger.info(
+                "MCP request without a session (client will initialize): %s", exc
+            )
+        elif isinstance(exc, (MCPError, werkzeug.exceptions.HTTPException)):
             _logger.warning(
                 "MCP request refused: %s: %s", exc.__class__.__name__, exc
             )
@@ -242,7 +265,7 @@ class MCPJsonRPCDispatcher(JsonRPCDispatcher):
         # For stateful mode, check session requirements
         if method_name not in ["initialize", "ping", "notifications/initialized"]:
             if not session_id:
-                raise MCPSessionError("Missing mcp-session-id header", http_status=400)
+                raise MCPMissingSessionError()
 
             session = request.env["llm.mcp.session"].sudo().get_session(session_id)
             if not session:
