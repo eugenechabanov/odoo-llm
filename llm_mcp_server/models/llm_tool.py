@@ -1,6 +1,7 @@
 import logging
 
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
+from pydantic import ValidationError as ArgumentsValidationError
 
 from odoo import _, api, models
 from odoo.exceptions import UserError
@@ -52,6 +53,18 @@ class LLMTool(models.Model):
                 TextContent(type="text", text=str(result) if result is not None else "")
             ]
             return CallToolResult(content=content, isError=False)
+        except (UserError, ArgumentsValidationError) as e:
+            # The tool refused what the caller asked for: arguments of the
+            # wrong shape, an unknown model or field, a record the user may not
+            # touch, a business rule. The caller gets the reason and can correct
+            # itself; nothing is wrong with the server, so this is not logged
+            # as an error (every wrong guess of an AI client used to raise a
+            # Sentry issue, SPIN11_PROD-6T).
+            _logger.info("Tool %s refused the request: %s", tool_name, e)
+            error_content = [
+                TextContent(type="text", text=f"Tool execution failed: {str(e)}")
+            ]
+            return CallToolResult(content=error_content, isError=True)
         except Exception as e:
             _logger.exception(f"Error executing tool {tool_name}")
             # Return error result
