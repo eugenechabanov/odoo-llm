@@ -115,6 +115,7 @@ run_test "Health Check" "200" \
 print_header "STATELESS INITIALIZATION"
 run_test "Initialize (No Session)" "200" \
     -X POST "$BASE_URL" \
+    -H "Authorization: Bearer $API_KEY" \
     -H "Content-Type: application/json" \
     -d '{
         "jsonrpc": "2.0",

@@ -133,8 +133,14 @@ class MCPController(http.Controller):
         return http.Response("", status=HTTPStatus.NO_CONTENT)  # No Content
 
     # MCP Method Handlers
+    @requires_bearer_auth
     def _mcp_initialize(self, params, request_id):
-        """Handle initialize method with protocol version validation"""
+        """Handle initialize method with protocol version validation
+
+        The key is required from this very first step: an anonymous caller
+        used to get a session record created for them (no data access, but
+        a row left behind for every attempt).
+        """
         config = request.env["llm.mcp.server.config"].sudo().get_active_config()
 
         # Extract protocol version from headers or params
@@ -160,7 +166,11 @@ class MCPController(http.Controller):
         )
         # For stateful mode, create new session
         if config.mode == "stateful":
-            session = request.env["llm.mcp.session"].sudo().create_new_session()
+            session = (
+                request.env["llm.mcp.session"]
+                .sudo()
+                .create_new_session(user_id=request.env.user.id)
+            )
 
             # Store client information in session
             if params.get("clientInfo"):
@@ -179,6 +189,7 @@ class MCPController(http.Controller):
         # For stateless mode, return wrapped response without session_id
         return MCPInitializeResponse(result=result)
 
+    @requires_bearer_auth
     def _mcp_notifications_initialized(self, params, request_id):
         """Handle notifications/initialized method"""
         # Get session ID from headers (validated by dispatcher)
