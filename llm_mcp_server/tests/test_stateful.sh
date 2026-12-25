@@ -117,6 +117,7 @@ run_test "Health Check" "200" \
 print_header "INITIALIZATION"
 run_test "Initialize - Get Session ID" "200" \
     -X POST "$BASE_URL" \
+    -H "Authorization: Bearer $API_KEY" \
     -H "Content-Type: application/json" \
     -H "Accept: application/json" \
     -d '{
@@ -136,6 +137,7 @@ echo -e "${YELLOW}🔧 Extracting session ID for authenticated tests...${NC}"
 
 session_response=$(curl -s -D /tmp/mcp_headers.txt --max-time 10 \
     -X POST "$BASE_URL" \
+    -H "Authorization: Bearer $API_KEY" \
     -H "Content-Type: application/json" \
     -H "Accept: application/json" \
     -d '{
@@ -163,6 +165,7 @@ rm -f /tmp/mcp_headers.txt
 # Test 4: Notifications/Initialized
 run_test "Send notifications/initialized" "202" \
     -X POST "$BASE_URL" \
+    -H "Authorization: Bearer $API_KEY" \
     -H "Content-Type: application/json" \
     -H "Mcp-Session-Id: $SESSION_ID" \
     -d '{
@@ -187,6 +190,7 @@ run_test "List Available Tools" "200" \
 print_header "PROTOCOL VERSION"
 run_test "Initialize with unsupported version falls back to server version" "200" \
     -X POST "$BASE_URL" \
+    -H "Authorization: Bearer $API_KEY" \
     -H "Content-Type: application/json" \
     -d '{
         "jsonrpc": "2.0",
@@ -204,6 +208,7 @@ fi
 
 run_test "Initialize with unsupported Mcp-Protocol-Version header is negotiated, not rejected" "200" \
     -X POST "$BASE_URL" \
+    -H "Authorization: Bearer $API_KEY" \
     -H "Content-Type: application/json" \
     -H "Mcp-Protocol-Version: 2099-01-01" \
     -d '{

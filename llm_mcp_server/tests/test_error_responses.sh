@@ -40,27 +40,33 @@ check() { # check <name> <expected status> [expected text in body]
 }
 
 INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"error-test","version":"1"}}}'
-curl -s -o "$OUT" -D "$HDR" --max-time 20 -X POST "$URL" \
-    -H "Content-Type: application/json" -d "$INIT"
-SID=$(grep -i '^mcp-session-id' "$HDR" | awk '{print $2}' | tr -d '\r')
-if [ -z "$SID" ]; then
-    echo "FAIL  initialize returned no session id"
-    exit 1
-fi
-S=(-H "Mcp-Session-Id: $SID")
+# A session id nobody was given: anonymous callers cannot obtain a real one.
+FAKE=(-H "Mcp-Session-Id: 00000000000000000000000000000000")
 
 echo "== anonymous"
-post '{"jsonrpc":"2.0","id":2,"method":"nope/nope","params":{}}' "${S[@]}"
-check "unknown method" 401
-post '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"file:///etc/passwd"}}' "${S[@]}"
-check "unsupported standard method" 401
-post '{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}' "${S[@]}"
-check "tools/list" 401
-post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":"x"}' "${S[@]}"
+curl -s -o "$OUT" -D "$HDR" -w "" --max-time 20 -X POST "$URL" \
+    -H "Content-Type: application/json" -d "$INIT"
+STATUS=$(head -1 "$HDR" | awk '{print $2}')
+check "initialize without a key" 401
+if grep -qi '^mcp-session-id' "$HDR"; then
+    echo "FAIL  anonymous initialize was given a session id"
+    FAILED=1
+else
+    echo "PASS  anonymous initialize gets no session"
+fi
+curl -s -o "$OUT" -D "$HDR" --max-time 20 -X POST "$URL" \
+    -H "Content-Type: application/json" -H "Authorization: Bearer wrong-key" -d "$INIT"
+STATUS=$(head -1 "$HDR" | awk '{print $2}')
+check "initialize with a wrong key" 401
+post '{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}' "${FAKE[@]}"
+check "tools/list on a made-up session" 404
+post '{"jsonrpc":"2.0","id":2,"method":"nope/nope","params":{}}' "${FAKE[@]}"
+check "unknown method on a made-up session" 404
+post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":"x"}' "${FAKE[@]}"
 check "params not an object" 400 "-32602"
-post '{"jsonrpc":"2.0","id":6,"params":{}}' "${S[@]}"
+post '{"jsonrpc":"2.0","id":6,"params":{}}' "${FAKE[@]}"
 check "no method" 400 "-32600"
-post '{"jsonrpc":"2.0","id":7,"method":7,"params":{}}' "${S[@]}"
+post '{"jsonrpc":"2.0","id":7,"method":7,"params":{}}' "${FAKE[@]}"
 check "method not a string" 400 "-32600"
 post '{"jsonrpc":"2.0","id":8,"method":"tools/list","params":{}}'
 check "no session id" 400 "-32600"
@@ -68,20 +74,32 @@ post '{bad'
 check "broken JSON" 400
 post '[1,2,3]'
 check "JSON array" 400
-post '{"jsonrpc":"2.0","id":9,"method":"ping","params":{}}' "${S[@]}"
-check "ping still answers" 200 '"result"'
 
 if [ -n "$MCP_API_KEY" ]; then
     echo "== authenticated"
     A=(-H "Authorization: Bearer $MCP_API_KEY")
+    curl -s -o "$OUT" -D "$HDR" --max-time 20 -X POST "$URL" \
+        -H "Content-Type: application/json" "${A[@]}" -d "$INIT"
+    SID=$(grep -i '^mcp-session-id' "$HDR" | awk '{print $2}' | tr -d '\r')
+    if [ -z "$SID" ]; then
+        echo "FAIL  initialize with the key returned no session id"
+        exit 1
+    fi
+    echo "PASS  initialize with the key opens a session"
+    S=(-H "Mcp-Session-Id: $SID")
+    post '{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}' "${S[@]}"
+    check "tools/list on a real session without the key" 401
     post '{"jsonrpc":"2.0","method":"notifications/initialized"}' "${S[@]}" "${A[@]}"
     post '{"jsonrpc":"2.0","id":10,"method":"tools/list","params":{}}' "${S[@]}" "${A[@]}"
     check "tools/list" 200 '"tools"'
+    post '{"jsonrpc":"2.0","id":9,"method":"ping","params":{}}' "${S[@]}" "${A[@]}"
+    check "ping answers" 200 '"result"'
     post '{"jsonrpc":"2.0","id":11,"method":"nope/nope","params":{}}' "${S[@]}" "${A[@]}"
     check "unknown method" 200 "-32601"
     post '{"jsonrpc":"2.0","id":12,"method":"tools/list","params":{}}' "${S[@]}" \
         -H "Authorization: Bearer wrong-key"
     check "wrong key" 401
+    curl -s -o /dev/null --max-time 20 -X DELETE "$URL" "${S[@]}" "${A[@]}"
 else
     echo "== authenticated checks skipped (MCP_API_KEY not set)"
 fi
